@@ -83,7 +83,8 @@ echo "MIME \$*" >>"$W/calls"
 [[ "\$1" == query && "\$3" == x-scheme-handler/taken ]] && echo other.desktop
 exit 0
 C
-for x in cabextract unzip notify-send lspci xdg-open; do printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$x" "$W/calls" >"$W/stub/$x"; done
+printf 'ID=fedora\nPRETTY_NAME="Fedora Linux (test)"\n' >"$W/os-release"; export AAL_OS_RELEASE="$W/os-release"
+for x in wine cabextract unzip notify-send lspci xdg-open; do printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$x" "$W/calls" >"$W/stub/$x"; done
 cat >"$W/stub/sudo" <<C
 #!/bin/bash
 [[ "\$1" == -n && "\$2" == true ]] && exit 1

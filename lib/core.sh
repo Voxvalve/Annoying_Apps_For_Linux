@@ -464,9 +464,10 @@ download_file() {
 # ----------------------------------------------------------------------------
 PKG=""; SERIAL_GROUP=""; DISTRO_NAME="your system"
 detect_distro() {
-    [[ -r /etc/os-release ]] || return 0
-    # shellcheck disable=SC1091
-    . /etc/os-release
+    local file="${AAL_OS_RELEASE:-/etc/os-release}"   # (overridable for the test suite)
+    [[ -r "$file" ]] || return 0
+    # shellcheck disable=SC1090
+    . "$file"
     DISTRO_NAME="${PRETTY_NAME:-${ID:-Linux}}"
     case " ${ID:-} ${ID_LIKE:-} " in
         *" fedora "*|*" nobara "*|*" rhel "*)
