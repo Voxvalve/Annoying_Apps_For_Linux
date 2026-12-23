@@ -1,0 +1,105 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+winex11: hand configured tool popups to the window manager.
+
+A change to Wine (https://www.winehq.org), under Wine's license. Written by the
+F360-linux project (https://github.com/gennro/F360-linux, patches/0001),
+unchanged here. It adds an X11 driver setting, ManagedPopupClass. Owned,
+non-topmost tool popups whose window class contains that text become managed
+utility windows. Without it, Autodesk Fusion's panels float above every other
+window. Nothing changes for programs that don't have the setting.
+
+Applies to Wine 12.0-rc2: patch -p1 < this file
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+index 1411401d56..02f209553a 100644
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -430,6 +430,28 @@ static struct x11drv_win_data *alloc_win_data( Display *display, HWND hwnd )
+ }
+ 
+ 
++/***********************************************************************
++ *		is_managed_tool_popup
++ *
++ * Owned, non-topmost tool popups matching the ManagedPopupClass option.
++ */
++static BOOL is_managed_tool_popup( HWND hwnd, DWORD style, DWORD ex_style )
++{
++    WCHAR nameW[256];
++    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW);
++    int len, sub = lstrlenW( managed_popup_class ), i;
++
++    if (!sub) return FALSE;
++    if (!(style & WS_POPUP) || (style & WS_CHILD)) return FALSE;
++    if (!(ex_style & WS_EX_TOOLWINDOW) || (ex_style & WS_EX_TOPMOST)) return FALSE;
++    if (!NtUserGetWindowRelative( hwnd, GW_OWNER )) return FALSE;
++    len = NtUserGetClassName( hwnd, FALSE, &name );
++    for (i = 0; i + sub <= len; i++)
++        if (!memcmp( nameW + i, managed_popup_class, sub * sizeof(WCHAR) )) return TRUE;
++    return FALSE;
++}
++
++
+ /***********************************************************************
+  *		is_window_managed
+  *
+@@ -463,6 +485,8 @@ static BOOL is_window_managed( HWND hwnd, UINT swp_flags, BOOL fullscreen )
+     if (ex_style & WS_EX_APPWINDOW) return TRUE;
+     /* windows that own popups are managed */
+     if (has_owned_popups( hwnd )) return TRUE;
++    /* configured tool popups (e.g. Qt tool palettes) are managed */
++    if (is_managed_tool_popup( hwnd, style, ex_style )) return TRUE;
+     /* default: not managed */
+     return FALSE;
+ }
+@@ -1119,7 +1143,9 @@ static void set_style_hints( struct x11drv_win_data *data, DWORD style, DWORD ex
+      * only normal windows, and doesn't handle correctly TRANSIENT_FOR hint for
+      * dialogs owned by fullscreen windows.
+      */
+-    if (((style & WS_POPUP) || (ex_style & WS_EX_DLGMODALFRAME)) && owner)
++    if (owner && is_managed_tool_popup( data->hwnd, style, ex_style ))
++        window_set_net_wm_window_type( data, XATOM__NET_WM_WINDOW_TYPE_UTILITY );
++    else if (((style & WS_POPUP) || (ex_style & WS_EX_DLGMODALFRAME)) && owner)
+         window_set_net_wm_window_type( data, XATOM__NET_WM_WINDOW_TYPE_DIALOG );
+     else
+         window_set_net_wm_window_type( data, XATOM__NET_WM_WINDOW_TYPE_NORMAL );
+diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
+index b1d058f6c9..05f339427c 100644
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -488,6 +488,7 @@ extern BOOL use_system_cursors;
+ extern BOOL grab_fullscreen;
+ extern BOOL usexcomposite;
+ extern BOOL managed_mode;
++extern WCHAR managed_popup_class[64];
+ extern BOOL private_color_map;
+ extern int primary_monitor;
+ extern int copy_default_colors;
+diff --git a/dlls/winex11.drv/x11drv_main.c b/dlls/winex11.drv/x11drv_main.c
+index 44fd8b6ebe..b46fd73a1e 100644
+--- a/dlls/winex11.drv/x11drv_main.c
++++ b/dlls/winex11.drv/x11drv_main.c
+@@ -72,6 +72,7 @@ BOOL use_primary_selection = FALSE;
+ BOOL use_system_cursors = TRUE;
+ BOOL grab_fullscreen = FALSE;
+ BOOL managed_mode = TRUE;
++WCHAR managed_popup_class[64];
+ BOOL private_color_map = FALSE;
+ int primary_monitor = 0;
+ BOOL client_side_graphics = TRUE;
+@@ -452,6 +453,14 @@ static void setup_options(void)
+     if (!get_config_key( hkey, appkey, "Managed", buffer, sizeof(buffer) ))
+         managed_mode = IS_OPTION_TRUE( buffer[0] );
+ 
++    /* Owned tool popups whose class name contains this string are handed to the window
++     * manager (as utility windows transient for their owner) instead of being
++     * override-redirect, so they stay with their owner instead of above every window. */
++    if (!get_config_key( hkey, appkey, "ManagedPopupClass", buffer, sizeof(buffer) ))
++    {
++        lstrcpynW( managed_popup_class, buffer, ARRAY_SIZE(managed_popup_class) );
++    }
++
+     if (!get_config_key( hkey, appkey, "UseXVidMode", buffer, sizeof(buffer) ))
+         usexvidmode = IS_OPTION_TRUE( buffer[0] );
+ 

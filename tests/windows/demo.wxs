@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+<Product Id="*" Name="Demo Sheets" Language="1033" Version="1.2.0" Manufacturer="Demo Ltd" UpgradeCode="6d3a1f0c-1111-4222-8333-444455556666">
+<Package InstallerVersion="200" Compressed="yes"/><Media Id="1" Cabinet="a.cab" EmbedCab="yes"/>
+<Directory Id="TARGETDIR" Name="SourceDir">
+ <Directory Id="ProgramFilesFolder"><Directory Id="D" Name="Demo Sheets"><Component Id="C" Guid="6d3a1f0c-1111-4222-8333-444455556667">
+  <File Id="F" Source="DemoNotes.exe" Name="DemoSheets.exe" KeyPath="yes"><Shortcut Id="S" Directory="M" Name="Demo Sheets" WorkingDirectory="D" Advertise="yes" Icon="I.exe"/></File>
+ </Component></Directory></Directory>
+ <Directory Id="ProgramMenuFolder"><Directory Id="M" Name="Demo Sheets"/></Directory>
+</Directory>
+<Icon Id="I.exe" SourceFile="DemoNotes.exe"/>
+<Feature Id="Main" Level="1"><ComponentRef Id="C"/></Feature>
+</Product></Wix>

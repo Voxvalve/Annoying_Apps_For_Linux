@@ -1,0 +1,101 @@
+name: Build and release
+
+# Tests and builds on every push. On main, a new TOOL_VERSION in
+# annoying-apps.sh is published as release v<version>.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools shellcheck desktop-file-utils gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 \
+            flex bison nsis wixl zip xvfb xdotool libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+            libxrender-dev libxcomposite-dev libxinerama-dev libxxf86vm-dev libxkbcommon-dev libfreetype-dev libfontconfig-dev \
+            libgl-dev libegl-dev libvulkan-dev libgnutls28-dev
+
+      - name: Lint
+        run: |
+          shellcheck -x -S warning annoying-apps.sh
+          shellcheck -S warning lib/*.sh build-*.sh
+
+      - name: Versions
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          value() { sed -n "s/^$1=\"\([0-9A-Za-z.-]*\)\".*/\1/p" "$2" | head -n1; }
+          tool="$(value TOOL_VERSION annoying-apps.sh)"
+          [[ "$tool" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "::error::Bad version '$tool'"; exit 1; }
+          release=false
+          if [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" != pull_request ]] && ! gh release view "v$tool" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            latest="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // ""')"
+            latest="${latest#v}"
+            if [[ -z "$latest" || "$(printf '%s\n%s\n' "$tool" "$latest" | sort -V | tail -n1)" == "$tool" ]]; then release=true
+            else echo "::warning::TOOL_VERSION $tool is lower than the latest release $latest; not publishing."; fi
+          fi
+          { echo "tool=$tool"; echo "release=$release"
+            echo "wine=$(value WINE_VERSION lib/windows.sh)"; echo "wine_sha=$(value WINE_SHA256 lib/windows.sh)"
+            echo "cricut_wine=$(value WINE_VERSION lib/cricut.sh)"; } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Tests for Cricut Design Space
+        run: bash tests/cricut/suite.sh
+
+      - name: Tests for Fusion and other programs (with the same Wine the tool downloads)
+        run: |
+          v="${{ steps.v.outputs.wine }}"
+          curl -fsSL -o /tmp/wine.tar.xz "https://github.com/Kron4ek/Wine-Builds/releases/download/$v/wine-$v-amd64-wow64.tar.xz"
+          echo "${{ steps.v.outputs.wine_sha }}  /tmp/wine.tar.xz" | sha256sum -c
+          mkdir -p /tmp/testwine && tar -xJf /tmp/wine.tar.xz -C /tmp/testwine --strip-components=1
+          AAL_TEST_WINE=/tmp/testwine bash tests/windows/suite.sh
+
+      # The patched Wine files change only with a Wine version or a patch
+      - name: Cache the Wine files for Fusion and other programs
+        id: parts
+        uses: actions/cache@v6
+        with:
+          path: build/wine-parts
+          key: wine-parts-${{ steps.v.outputs.wine }}-${{ hashFiles('patches/windows/*.patch', 'tools/*.c', 'build-wine-parts.sh') }}
+      - name: Build them
+        if: steps.parts.outputs.cache-hit != 'true'
+        run: ./build-wine-parts.sh
+
+      - name: Cache the Wine files for Design Space
+        id: dlls
+        uses: actions/cache@v6
+        with:
+          path: build/wine-dlls
+          key: wine-dlls-${{ steps.v.outputs.cricut_wine }}-${{ hashFiles('patches/cricut/*.patch', 'build-wine-dlls.sh') }}
+      - name: Build them
+        if: steps.dlls.outputs.cache-hit != 'true'
+        run: ./build-wine-dlls.sh
+
+      - name: Build AppImage
+        run: ./build-appimage.sh && desktop-file-validate build/AppDir/annoying-apps-for-linux.desktop
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Annoying-Apps-For-Linux-AppImage
+          path: dist/*
+
+      - name: Publish GitHub release
+        if: steps.v.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ steps.v.outputs.tool }}" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Annoying Apps for Linux v${{ steps.v.outputs.tool }}" --generate-notes

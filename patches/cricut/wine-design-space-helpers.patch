@@ -1,0 +1,144 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+Changes to Wine (https://www.winehq.org), which is licensed under the GNU
+Lesser General Public License version 2.1 or later; these changes are under
+the same license. Annoying Apps for Linux builds propsys.dll,
+windows.devices.enumeration.dll and gdiplus.dll from the Wine version it
+uses (WINE_VERSION in lib/cricut.sh) with this patch applied, and
+loads them only for Cricut Design Space's helper programs. See
+build-wine-dlls.sh.
+
+The gaps fixed here were found by the Cricut-Design-Space-Linux-Fix project
+(https://github.com/Visner-org/Cricut-Design-Space-Linux-Fix).
+
+propsys: know the property names System.Devices.Aep.CanPair, .IsPresent,
+.SignalStrength and System.DeviceInterface.Bluetooth.VendorId, .ProductId.
+Their keys are already in include/propkey.h.
+
+windows.devices.enumeration: DeviceWatcher's Updated and Removed events
+were stubs (add_Removed, remove_Updated and remove_Removed returned
+E_NOTIMPL). Keep their handlers in lists, the way Added already works.
+
+Design Space's device helper (CricutDevice.exe) asks for those properties
+and registers those events when it starts Bluetooth discovery; under stock
+Wine it gets an error, exits with code 5 and never opens the USB port.
+
+gdiplus: drawing an image with transparency at its own size to a printer
+that can't blend (SHADEBLENDCAPS == SB_NONE) used a plain copy, which prints
+transparent pixels black. Use the software path there, which blends onto
+white the way scaled images already are. Design Space's printer helper
+draws Print Then Cut pages this way.
+
+Made against Wine 11.21. Apply from the Wine source folder: patch -p1 < this file
+
+diff --git a/dlls/gdiplus/graphics.c b/dlls/gdiplus/graphics.c
+index ec5ff5c..3b039a3 100644
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -3337,6 +3337,13 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
+             (graphics->image && graphics->image->type == ImageTypeBitmap))
+             use_software = TRUE;
+ 
++        /* A printer that can't blend gets a plain copy from gdi_alpha_blend(), which
++         * prints transparent pixels black; the software path blends them onto white. */
++        if ((bitmap->image.flags & ImageFlagsHasAlpha) && graphics->hdc &&
++            GetDeviceCaps(graphics->hdc, TECHNOLOGY) == DT_RASPRINTER &&
++            GetDeviceCaps(graphics->hdc, SHADEBLENDCAPS) == SB_NONE)
++            use_software = TRUE;
++
+         if (use_software)
+         {
+             RECT dst_area;
+diff --git a/dlls/propsys/propsys_main.c b/dlls/propsys/propsys_main.c
+index a39759c..5fd975a 100644
+--- a/dlls/propsys/propsys_main.c
++++ b/dlls/propsys/propsys_main.c
+@@ -852,12 +852,17 @@ static struct system_property_description system_properties[] =
+     {L"System.Devices.GlyphIcon", &PKEY_Devices_GlyphIcon, VT_LPWSTR},
+     {L"System.Devices.DevObjectType", &PKEY_Devices_DevObjectType, VT_UI4},
+     {L"System.DeviceInterface.Bluetooth.DeviceAddress", &PKEY_DeviceInterface_Bluetooth_DeviceAddress, VT_LPWSTR},
++    {L"System.DeviceInterface.Bluetooth.VendorId", &PKEY_DeviceInterface_Bluetooth_VendorId, VT_UI2},
++    {L"System.DeviceInterface.Bluetooth.ProductId", &PKEY_DeviceInterface_Bluetooth_ProductId, VT_UI2},
+     {L"System.Devices.Aep.AepId", &PKEY_Devices_Aep_AepId, VT_LPWSTR},
+     {L"System.Devices.Aep.ProtocolId", &PKEY_Devices_Aep_ProtocolId, VT_CLSID},
+     {L"System.Devices.Aep.IsPaired", &PKEY_Devices_Aep_IsPaired, VT_BOOL},
+     {L"System.Devices.Aep.IsConnected", &PKEY_Devices_Aep_IsConnected, VT_BOOL},
+     {L"System.Devices.Aep.Bluetooth.Le.AddressType", &PKEY_Devices_Aep_Bluetooth_Le_AddressType, VT_UI1},
+     {L"System.Devices.Aep.DeviceAddress", &PKEY_Devices_Aep_DeviceAddress, VT_LPWSTR},
++    {L"System.Devices.Aep.CanPair", &PKEY_Devices_Aep_CanPair, VT_BOOL},
++    {L"System.Devices.Aep.IsPresent", &PKEY_Devices_Aep_IsPresent, VT_BOOL},
++    {L"System.Devices.Aep.SignalStrength", &PKEY_Devices_Aep_SignalStrength, VT_I4},
+     {L"System.Devices.AepContainer.IsPaired", &PKEY_Devices_AepContainer_IsPaired, VT_BOOL},
+     {L"System.Devices.AepService.ProtocolId", &PKEY_Devices_AepService_ProtocolId, VT_CLSID},
+     {L"System.Devices.ModelName", &PKEY_Devices_ModelName, VT_LPWSTR},
+diff --git a/dlls/windows.devices.enumeration/main.c b/dlls/windows.devices.enumeration/main.c
+index 552af14..beccf25 100644
+--- a/dlls/windows.devices.enumeration/main.c
++++ b/dlls/windows.devices.enumeration/main.c
+@@ -118,6 +118,8 @@ struct device_watcher
+     struct weak_reference_source weak_reference_source;
+ 
+     struct list added_handlers;
++    struct list updated_handlers;
++    struct list removed_handlers;
+     struct list enumerated_handlers;
+     struct list stopped_handlers;
+     IUnknown *query_params;
+@@ -177,6 +179,8 @@ static ULONG WINAPI device_watcher_Release( IDeviceWatcher *iface )
+     if (!ref)
+     {
+         typed_event_handlers_clear( &impl->added_handlers );
++        typed_event_handlers_clear( &impl->updated_handlers );
++        typed_event_handlers_clear( &impl->removed_handlers );
+         typed_event_handlers_clear( &impl->enumerated_handlers );
+         typed_event_handlers_clear( &impl->stopped_handlers );
+         IUnknown_Release( impl->query_params );
+@@ -225,27 +229,31 @@ static HRESULT WINAPI device_watcher_remove_Added( IDeviceWatcher *iface, EventR
+ static HRESULT WINAPI device_watcher_add_Updated( IDeviceWatcher *iface, ITypedEventHandler_DeviceWatcher_DeviceInformationUpdate *handler,
+                                                   EventRegistrationToken *token )
+ {
+-    FIXME( "iface %p, handler %p, token %p stub!\n", iface, handler, token );
+-    return S_OK;
++    struct device_watcher *impl = impl_from_IDeviceWatcher( iface );
++    TRACE( "iface %p, handler %p, token %p\n", iface, handler, token );
++    return typed_event_handlers_append( &impl->updated_handlers, (ITypedEventHandler_IInspectable_IInspectable *)handler, token );
+ }
+ 
+ static HRESULT WINAPI device_watcher_remove_Updated( IDeviceWatcher *iface, EventRegistrationToken token )
+ {
+-    FIXME( "iface %p, token %#I64x stub!\n", iface, token.value );
+-    return E_NOTIMPL;
++    struct device_watcher *impl = impl_from_IDeviceWatcher( iface );
++    TRACE( "iface %p, token %#I64x.\n", iface, token.value );
++    return typed_event_handlers_remove( &impl->updated_handlers, &token );
+ }
+ 
+ static HRESULT WINAPI device_watcher_add_Removed( IDeviceWatcher *iface, ITypedEventHandler_DeviceWatcher_DeviceInformationUpdate *handler,
+                                                   EventRegistrationToken *token )
+ {
+-    FIXME( "iface %p, handler %p, token %p stub!\n", iface, handler, token );
+-    return E_NOTIMPL;
++    struct device_watcher *impl = impl_from_IDeviceWatcher( iface );
++    TRACE( "iface %p, handler %p, token %p\n", iface, handler, token );
++    return typed_event_handlers_append( &impl->removed_handlers, (ITypedEventHandler_IInspectable_IInspectable *)handler, token );
+ }
+ 
+ static HRESULT WINAPI device_watcher_remove_Removed( IDeviceWatcher *iface, EventRegistrationToken token )
+ {
+-    FIXME( "iface %p, token %#I64x stub!\n", iface, token.value );
+-    return E_NOTIMPL;
++    struct device_watcher *impl = impl_from_IDeviceWatcher( iface );
++    TRACE( "iface %p, token %#I64x.\n", iface, token.value );
++    return typed_event_handlers_remove( &impl->removed_handlers, &token );
+ }
+ 
+ static HRESULT WINAPI device_watcher_add_EnumerationCompleted( IDeviceWatcher *iface, ITypedEventHandler_DeviceWatcher_IInspectable *handler,
+@@ -592,6 +600,8 @@ static HRESULT device_watcher_create( HSTRING filter, IIterable_HSTRING *additio
+     if (FAILED(hr = devquery_params_create( type, expr, prop_keys, prop_keys_len, &impl->query_params ))) goto failed;
+ 
+     list_init( &impl->added_handlers );
++    list_init( &impl->updated_handlers );
++    list_init( &impl->removed_handlers );
+     list_init( &impl->enumerated_handlers );
+     list_init( &impl->stopped_handlers );
+ 
