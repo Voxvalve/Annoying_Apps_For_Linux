@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034
+# shellcheck shell=bash disable=SC2034,SC2120,SC2119
 # Cricut Design Space: setup, updates, sign-in, USB cutting machines, graphics.
 # Loaded by annoying-apps.sh after core.sh and instead of windows.sh, in a
 # process of its own ("annoying-apps.sh cricut ..."): it runs on another Wine

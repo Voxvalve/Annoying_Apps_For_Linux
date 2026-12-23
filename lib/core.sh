@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034
+# shellcheck shell=bash disable=SC2034,SC2120,SC2119
 # Shared by everything in this tool: dialogs, the progress window, downloads,
 # administrator rights, and updates of the tool itself. Loaded by annoying-apps.sh.
 

@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034
+# shellcheck shell=bash disable=SC2034,SC2120,SC2119
 # The guided setup for Autodesk Fusion. Loaded by annoying-apps.sh after windows.sh.
 
 # ----------------------------------------------------------------------------

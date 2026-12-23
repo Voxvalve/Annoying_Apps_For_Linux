@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034
+# shellcheck shell=bash disable=SC2034,SC2120,SC2119
 # Moving in from the two tools this one replaces. Loaded by annoying-apps.sh.
 #
 # "Windows App Manager" and "Cricut Linux Manager" kept their programs in their

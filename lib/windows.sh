@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034
+# shellcheck shell=bash disable=SC2034,SC2120,SC2119
 # Installing, opening and removing any Windows program, each in its own Wine
 # prefix. Loaded by annoying-apps.sh after core.sh; lib/fusion.sh adds the
 # guided setup for Autodesk Fusion.
